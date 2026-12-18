@@ -9,6 +9,20 @@ interface Snowflake {
    drift: number;
 }
 
+interface TreeBauble {
+   dx: number;
+   row: number;
+   color: string;
+}
+
+interface ChristmasTree {
+   x: number;
+   foliage: number;
+   trunk: number;
+   foliageColor: string;
+   baubles: TreeBauble[];
+}
+
 type Intensity = 'light' | 'medium' | 'heavy' | 'extreme' | 'blizzard' | 'auto';
 
 type WeatherLevel = Exclude<Intensity, 'auto'>;
@@ -42,11 +56,11 @@ export default class Start extends Command {
          default: false
       }),
 
-      snowman: Flags.boolean({
-         char: 'm',
-         description: 'Add an animated Christmas snowman',
+      trees: Flags.boolean({
+         char: 't',
+         description: 'Add coloured Christmas trees with baubles at the bottom',
          default: false
-      }),
+      })
    };
 
    async run(): Promise<void> {
@@ -94,10 +108,71 @@ export default class Start extends Command {
 
       const resetColor = '\x1b[0m';
 
+      const treeFoliageColors = ['\x1b[32m', '\x1b[38;5;28m', '\x1b[38;5;34m'];
+
+      const treeTrunkColor = '\x1b[38;5;130m';
+
       let width = process.stdout.columns ?? 80;
       let height = process.stdout.rows ?? 24;
 
       let snowDepth = new Array<number>(width).fill(0);
+
+      let trees: ChristmasTree[] = [];
+
+      const generateTrees = () => {
+         trees = [];
+
+         if (!flags.trees || width < 24 || height < 10) {
+            return;
+         }
+
+         const maxFoliage = Math.min(9, height - 4);
+         const minFoliage = 3;
+
+         if (maxFoliage < minFoliage) {
+            return;
+         }
+
+         let x = Math.floor(Math.random() * 5) + 2;
+
+         while (x < width - 2) {
+            const foliage = Math.floor(Math.random() * (maxFoliage - minFoliage + 1)) + minFoliage;
+            const trunk = foliage >= 6 ? 2 : 1;
+
+            const baubles: TreeBauble[] = [];
+            const target = Math.max(2, Math.round(foliage * 0.7));
+            const placed = new Set<string>();
+
+            for (let i = 0; i < target * 4 && baubles.length < target; i++) {
+               const row = Math.floor(Math.random() * (foliage - 1)) + 1;
+               const dx = Math.floor(Math.random() * (row * 2 + 1)) - row;
+               const key = `${row}:${dx}`;
+
+               if (placed.has(key)) {
+                  continue;
+               }
+
+               placed.add(key);
+
+               baubles.push({
+                  dx,
+                  row,
+                  color: lightColors[Math.floor(Math.random() * lightColors.length)]!
+               });
+            }
+
+            trees.push({
+               x,
+               foliage,
+               trunk,
+               foliageColor:
+                  treeFoliageColors[Math.floor(Math.random() * treeFoliageColors.length)]!,
+               baubles
+            });
+
+            x += (foliage + 1) * 2 + Math.floor(Math.random() * 6) + 6;
+         }
+      };
 
       // Wind variables
       let wind = 0;
@@ -150,6 +225,8 @@ export default class Start extends Command {
 
          width = newWidth;
          height = newHeight;
+
+         generateTrees();
       };
 
       // Start terminal animation
@@ -160,6 +237,8 @@ export default class Start extends Command {
       process.once('SIGINT', handleStop);
       process.once('SIGTERM', handleStop);
       process.stdout.on('resize', handleResize);
+
+      generateTrees();
 
       timer = setInterval(() => {
          if (stopped) {
@@ -320,6 +399,69 @@ export default class Start extends Command {
                for (let i = 0; i < depth; i++) {
                   const y = height - 1 - i;
                   screen[y]![x] = i === depth - 1 ? '_' : '❄';
+               }
+            }
+         }
+
+         // --------------------------------
+         // CHRISTMAS TREES
+         // --------------------------------
+
+         if (flags.trees) {
+            for (const tree of trees) {
+               const baseY = height - 1 - tree.trunk;
+
+               for (let row = 0; row < tree.foliage; row++) {
+                  const y = baseY - (tree.foliage - 1 - row);
+
+                  if (y < 0) {
+                     continue;
+                  }
+
+                  const left = tree.x - (row + 1);
+                  const right = tree.x + (row + 1);
+
+                  if (left >= 0) {
+                     screen[y]![left] = `${tree.foliageColor}/${resetColor}`;
+                  }
+
+                  if (right < width) {
+                     screen[y]![right] = `${tree.foliageColor}\\${resetColor}`;
+                  }
+
+                  if (row === 0) {
+                     continue;
+                  }
+
+                  for (let dx = -row; dx <= row; dx++) {
+                     const x = tree.x + dx;
+
+                     if (x < 0 || x >= width) {
+                        continue;
+                     }
+
+                     const bauble = tree.baubles.find((b) => b.row === row && b.dx === dx);
+
+                     screen[y]![x] = bauble
+                        ? `${bauble.color}●${resetColor}`
+                        : `${tree.foliageColor}_${resetColor}`;
+                  }
+               }
+
+               for (let t = 0; t < tree.trunk; t++) {
+                  const y = height - 1 - t;
+
+                  if (tree.x - 1 >= 0) {
+                     screen[y]![tree.x - 1] = `${treeTrunkColor}|${resetColor}`;
+                  }
+
+                  if (tree.x < width) {
+                     screen[y]![tree.x] = `${treeTrunkColor}_${resetColor}`;
+                  }
+
+                  if (tree.x + 1 < width) {
+                     screen[y]![tree.x + 1] = `${treeTrunkColor}|${resetColor}`;
+                  }
                }
             }
          }
