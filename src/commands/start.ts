@@ -9,7 +9,9 @@ interface Snowflake {
    drift: number;
 }
 
-type Intensity = 'light' | 'medium' | 'heavy' | 'extreme' | 'blizzard';
+type Intensity = 'light' | 'medium' | 'heavy' | 'extreme' | 'blizzard' | 'auto';
+
+type WeatherLevel = Exclude<Intensity, 'auto'>;
 
 export default class Start extends Command {
    static override readonly description = 'Let it snow in your terminal!';
@@ -18,8 +20,8 @@ export default class Start extends Command {
       intensity: Flags.string({
          char: 'i',
          description: 'Snowfall intensity',
-         options: ['light', 'medium', 'heavy', 'extreme', 'blizzard'],
-         default: 'medium'
+         options: ['light', 'medium', 'heavy', 'extreme', 'blizzard', 'auto'],
+         default: 'auto'
       }),
 
       accumulate: Flags.boolean({
@@ -36,7 +38,7 @@ export default class Start extends Command {
 
       storm: Flags.boolean({
          char: 's',
-         description: 'Enable snowstorms and occasional whiteouts',
+         description: 'Enable snowstorms and occasional white-outs',
          default: false
       }),
 
@@ -44,19 +46,46 @@ export default class Start extends Command {
          char: 'm',
          description: 'Add an animated Christmas snowman',
          default: false
-      })
+      }),
    };
 
    async run(): Promise<void> {
       const { flags } = await this.parse(Start);
 
-      const density: Record<Intensity, number> = {
+      const density: Record<WeatherLevel, number> = {
          light: 0.15,
          medium: 0.35,
          heavy: 0.7,
          extreme: 3.5,
          blizzard: 5
       };
+
+      const selectedIntensity = flags.intensity as Intensity;
+      const autoMode = selectedIntensity === 'auto';
+
+      // --------------------------------
+      // AUTOMATIC WEATHER SYSTEM
+      // --------------------------------
+
+      const weatherCycle: WeatherLevel[] = [
+         'light',
+         'medium',
+         'heavy',
+         'extreme',
+         'blizzard',
+         'heavy',
+         'medium',
+         'light'
+      ];
+
+      let weatherIndex = 0;
+
+      let currentDensity = autoMode ? density.light : density[selectedIntensity as WeatherLevel];
+
+      let targetDensity = currentDensity;
+
+      // Weather phases last between 20 and 60 seconds
+      let weatherTimer = Math.floor(Math.random() * 400) + 200;
 
       const symbols = ['❄', '*', '.'];
       const snowflakes: Snowflake[] = [];
@@ -138,18 +167,53 @@ export default class Start extends Command {
          }
 
          // --------------------------------
+         // AUTOMATIC WEATHER CYCLES
+         // --------------------------------
+
+         if (autoMode) {
+            weatherTimer--;
+
+            // Move to the next weather phase
+            if (weatherTimer <= 0) {
+               weatherIndex = (weatherIndex + 1) % weatherCycle.length;
+
+               const nextWeather = weatherCycle[weatherIndex]!;
+
+               targetDensity = density[nextWeather];
+
+               // Random duration for the next phase
+               weatherTimer = Math.floor(Math.random() * 400) + 200;
+            }
+
+            // Gradually transition between intensities
+            currentDensity += (targetDensity - currentDensity) * 0.025;
+
+            // Snap to target when very close
+            if (Math.abs(targetDensity - currentDensity) < 0.01) {
+               currentDensity = targetDensity;
+            }
+         }
+
+         // --------------------------------
          // WIND AND STORM SYSTEM
          // --------------------------------
+
+         const automaticBlizzard = autoMode && currentDensity >= density.extreme;
+
+         const stormActive = flags.storm || automaticBlizzard;
 
          windTimer--;
 
          if (windTimer <= 0) {
-            if (flags.storm) {
-               targetWind = (Math.random() - 0.5) * 3.5;
+            if (stormActive) {
+               const windStrength = flags.storm ? 3.5 : 2.5 + (currentDensity / 5) * 1.5;
+
+               targetWind = (Math.random() - 0.5) * windStrength;
 
                // Powerful random gusts
                if (Math.random() < 0.4) {
-                  targetWind = (Math.random() - 0.5) * 7;
+                  const gustStrength = flags.storm ? 7 : 5.5;
+                  targetWind = (Math.random() - 0.5) * gustStrength;
                }
 
                windTimer = Math.floor(Math.random() * 12) + 5;
@@ -165,20 +229,20 @@ export default class Start extends Command {
          }
 
          // Smooth wind transitions
-         wind += (targetWind - wind) * (flags.storm ? 0.08 : 0.04);
+         wind += (targetWind - wind) * (stormActive ? 0.08 : 0.04);
 
          // --------------------------------
          // SPAWN SNOWFLAKES
          // --------------------------------
 
-         const spawnMultiplier = flags.storm ? 2 : 1;
+         const spawnMultiplier = stormActive ? 2 : 1;
 
          for (let i = 0; i < spawnMultiplier; i++) {
-            if (Math.random() < density[flags.intensity as Intensity]) {
+            if (Math.random() < currentDensity) {
                snowflakes.push({
                   x: Math.floor(Math.random() * width),
                   y: 0,
-                  speed: Math.random() * (flags.storm ? 1.5 : 0.8) + 0.3,
+                  speed: Math.random() * (stormActive ? 1.5 : 0.8) + 0.3,
                   symbol: symbols[Math.floor(Math.random() * symbols.length)]!,
                   windSensitivity: Math.random() * 0.8 + 0.4,
                   drift: (Math.random() - 0.5) * 0.15
@@ -288,11 +352,11 @@ export default class Start extends Command {
          // WHITEOUT EFFECT
          // --------------------------------
 
-         if (flags.storm && whiteoutFrames <= 0 && Math.random() < 0.004) {
+         if (stormActive && whiteoutFrames <= 0 && Math.random() < 0.004) {
             whiteoutFrames = Math.floor(Math.random() * 8) + 5;
          }
 
-         if (flags.storm && whiteoutFrames > 0) {
+         if (stormActive && whiteoutFrames > 0) {
             for (let y = 0; y < height; y++) {
                for (let x = 0; x < width; x++) {
                   if (Math.random() < 0.35) {
