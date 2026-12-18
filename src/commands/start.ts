@@ -23,9 +23,18 @@ interface ChristmasTree {
    baubles: TreeBauble[];
 }
 
+interface Snowman {
+   x: number;
+   size: number;
+   scarfColor: string;
+   buttonColor: string;
+}
+
 type Intensity = 'light' | 'medium' | 'heavy' | 'extreme' | 'blizzard' | 'auto';
 
 type WeatherLevel = Exclude<Intensity, 'auto'>;
+
+type Scene = 'trees' | 'snowmen';
 
 export default class Start extends Command {
    static override readonly description = 'Let it snow in your terminal!';
@@ -44,6 +53,12 @@ export default class Start extends Command {
          default: false
       }),
 
+      ground: Flags.boolean({
+         char: 'g',
+         description: 'Draw a snowy ground at the bottom',
+         default: false
+      }),
+
       lights: Flags.boolean({
          char: 'l',
          description: 'Add colourful Christmas lights',
@@ -56,9 +71,15 @@ export default class Start extends Command {
          default: false
       }),
 
-      trees: Flags.boolean({
+      scene: Flags.string({
          char: 't',
-         description: 'Add coloured Christmas trees with baubles at the bottom',
+         description: 'Bottom scenery to draw: trees or snowmen',
+         options: ['trees', 'snowmen']
+      }),
+
+      banner: Flags.boolean({
+         char: 'b',
+         description: 'Show a Merry Christmas banner in the middle of the screen',
          default: false
       })
    };
@@ -76,6 +97,8 @@ export default class Start extends Command {
 
       const selectedIntensity = flags.intensity as Intensity;
       const autoMode = selectedIntensity === 'auto';
+
+      const scene = flags.scene as Scene | undefined;
 
       // --------------------------------
       // AUTOMATIC WEATHER SYSTEM
@@ -112,21 +135,39 @@ export default class Start extends Command {
 
       const treeTrunkColor = '\x1b[38;5;130m';
 
+      const snowmanNoseColor = '\x1b[38;5;208m';
+
+      // Snowman sprites, one row per string; 's' = scarf, 'n' = nose, '●' = buttons
+      const snowmanSprites: string[][] = [
+         ['_', '(o)', '(s)', '(___)'],
+         ['_', '(ono)', '(sss)', '(_●_)', '(_____)'],
+         ['_', '(ono)', '(sss)', '(___)', '(_●_●_)', '(_____)', '(_______)']
+      ];
+
+      const bannerBorderColor = '\x1b[31m';
+
+      const dimColor = '\x1b[90m';
+
       let width = process.stdout.columns ?? 80;
       let height = process.stdout.rows ?? 24;
+
+      // Rows reserved at the bottom of the screen for the ground
+      const groundHeight = flags.ground ? 2 : 0;
 
       let snowDepth = new Array<number>(width).fill(0);
 
       let trees: ChristmasTree[] = [];
 
+      let snowmen: Snowman[] = [];
+
       const generateTrees = () => {
          trees = [];
 
-         if (!flags.trees || width < 24 || height < 10) {
+         if (scene !== 'trees' || width < 24 || height < 10) {
             return;
          }
 
-         const maxFoliage = Math.min(9, height - 4);
+         const maxFoliage = Math.min(9, height - 4 - groundHeight);
          const minFoliage = 3;
 
          if (maxFoliage < minFoliage) {
@@ -174,13 +215,57 @@ export default class Start extends Command {
          }
       };
 
+      const generateSnowmen = () => {
+         snowmen = [];
+
+         if (scene !== 'snowmen' || width < 16 || height < 4) {
+            return;
+         }
+
+         // Snowman height must fit between the top of the screen and the floor
+         const availableRows = height - groundHeight;
+
+         if (availableRows < 4) {
+            return;
+         }
+
+         const sizeMax = availableRows >= 7 ? 2 : availableRows >= 5 ? 1 : 0;
+
+         // Start far enough in that even the widest sprite is not clipped
+         let x = Math.floor(Math.random() * 5) + 5;
+
+         while (x < width - 4) {
+            const size = Math.floor(Math.random() * (sizeMax + 1));
+            const bodyWidth = size * 2 + 5;
+
+            snowmen.push({
+               x,
+               size,
+               scarfColor: lightColors[Math.floor(Math.random() * lightColors.length)]!,
+               buttonColor: lightColors[Math.floor(Math.random() * lightColors.length)]!
+            });
+
+            x += bodyWidth + Math.floor(Math.random() * 6) + 5;
+         }
+      };
+
+      const generateScene = () => {
+         trees = [];
+         snowmen = [];
+
+         if (scene === 'trees') {
+            generateTrees();
+         } else if (scene === 'snowmen') {
+            generateSnowmen();
+         }
+      };
+
       // Wind variables
       let wind = 0;
       let targetWind = 0;
       let windTimer = 0;
 
       // Animation variables
-      let whiteoutFrames = 0;
       let lightTick = 0;
 
       let stopped = false;
@@ -226,7 +311,7 @@ export default class Start extends Command {
          width = newWidth;
          height = newHeight;
 
-         generateTrees();
+         generateScene();
       };
 
       // Start terminal animation
@@ -238,7 +323,7 @@ export default class Start extends Command {
       process.once('SIGTERM', handleStop);
       process.stdout.on('resize', handleResize);
 
-      generateTrees();
+      generateScene();
 
       timer = setInterval(() => {
          if (stopped) {
@@ -341,10 +426,35 @@ export default class Start extends Command {
          }
 
          // --------------------------------
+         // MELT SNOW OVER TIME
+         // --------------------------------
+
+         if (flags.accumulate) {
+            for (let x = 0; x < width; x++) {
+               if (snowDepth[x]! > 0 && Math.random() < 0.005) {
+                  snowDepth[x] = snowDepth[x]! - 1;
+               }
+            }
+         }
+
+         // --------------------------------
          // CREATE EMPTY SCREEN
          // --------------------------------
 
+         const floorY = Math.max(0, height - 1 - groundHeight);
+
          const screen = Array.from({ length: height }, () => new Array<string>(width).fill(' '));
+
+         // --------------------------------
+         // DRAW GROUND
+         // --------------------------------
+
+         if (flags.ground && height > 2) {
+            for (let x = 0; x < width; x++) {
+               screen[height - 2]![x] = '▒';
+               screen[height - 1]![x] = '▓';
+            }
+         }
 
          // --------------------------------
          // DRAW SNOW ACCUMULATION
@@ -352,10 +462,10 @@ export default class Start extends Command {
 
          if (flags.accumulate) {
             for (let x = 0; x < width; x++) {
-               const depth = Math.min(snowDepth[x]!, height - 1);
+               const depth = Math.min(snowDepth[x]!, floorY);
 
                for (let i = 0; i < depth; i++) {
-                  const y = height - 1 - i;
+                  const y = floorY - i;
                   screen[y]![x] = i === depth - 1 ? '_' : '❄';
                }
             }
@@ -375,10 +485,16 @@ export default class Start extends Command {
                continue;
             }
 
+            // Snow is absorbed by the ground
+            if (flags.ground && !flags.accumulate && y > floorY) {
+               snowflakes.splice(i, 1);
+               continue;
+            }
+
             // Snow lands on existing pile
             if (flags.accumulate) {
-               if (y >= height - 1 - snowDepth[x]!) {
-                  snowDepth[x] = Math.min(snowDepth[x]! + 1, Math.floor(height * 0.3));
+               if (y >= floorY - snowDepth[x]!) {
+                  snowDepth[x] = Math.min(snowDepth[x]! + 1, Math.floor(floorY * 0.3));
 
                   snowflakes.splice(i, 1);
                   continue;
@@ -394,22 +510,22 @@ export default class Start extends Command {
 
          if (flags.accumulate) {
             for (let x = 0; x < width; x++) {
-               const depth = Math.min(snowDepth[x]!, height - 1);
+               const depth = Math.min(snowDepth[x]!, floorY);
 
                for (let i = 0; i < depth; i++) {
-                  const y = height - 1 - i;
+                  const y = floorY - i;
                   screen[y]![x] = i === depth - 1 ? '_' : '❄';
                }
             }
          }
 
          // --------------------------------
-         // CHRISTMAS TREES
+         // SCENE: CHRISTMAS TREES
          // --------------------------------
 
-         if (flags.trees) {
+         if (scene === 'trees') {
             for (const tree of trees) {
-               const baseY = height - 1 - tree.trunk;
+               const baseY = floorY - tree.trunk;
 
                for (let row = 0; row < tree.foliage; row++) {
                   const y = baseY - (tree.foliage - 1 - row);
@@ -449,7 +565,11 @@ export default class Start extends Command {
                }
 
                for (let t = 0; t < tree.trunk; t++) {
-                  const y = height - 1 - t;
+                  const y = floorY - t;
+
+                  if (y < 0) {
+                     break;
+                  }
 
                   if (tree.x - 1 >= 0) {
                      screen[y]![tree.x - 1] = `${treeTrunkColor}|${resetColor}`;
@@ -461,6 +581,166 @@ export default class Start extends Command {
 
                   if (tree.x + 1 < width) {
                      screen[y]![tree.x + 1] = `${treeTrunkColor}|${resetColor}`;
+                  }
+               }
+            }
+         }
+
+         // --------------------------------
+         // SCENE: SNOWMEN
+         // --------------------------------
+
+         if (scene === 'snowmen') {
+            for (const snowman of snowmen) {
+               const sprite = snowmanSprites[snowman.size]!;
+               const spriteHeight = sprite.length;
+
+               for (let r = 0; r < spriteHeight; r++) {
+                  const y = floorY - (spriteHeight - 1 - r);
+
+                  if (y < 0) {
+                     continue;
+                  }
+
+                  const row = sprite[r]!;
+                  const startX = snowman.x - Math.floor(row.length / 2);
+
+                  for (let c = 0; c < row.length; c++) {
+                     const x = startX + c;
+
+                     if (x < 0 || x >= width) {
+                        continue;
+                     }
+
+                     const char = row[c]!;
+
+                     if (char === 's') {
+                        screen[y]![x] = `${snowman.scarfColor}~${resetColor}`;
+                     } else if (char === 'n') {
+                        screen[y]![x] = `${snowmanNoseColor}.${resetColor}`;
+                     } else if (char === '●') {
+                        screen[y]![x] = `${snowman.buttonColor}●${resetColor}`;
+                     } else {
+                        screen[y]![x] = char;
+                     }
+                  }
+               }
+            }
+         }
+
+         // --------------------------------
+         // MERRY CHRISTMAS BANNER
+         // --------------------------------
+
+         if (flags.banner) {
+            const smallText = 'Merry Christmas';
+
+            const smallBoxWidth = smallText.length + 4;
+
+            const bannerFont: Record<string, string[]> = {
+               M: ['X   X', 'XX XX', 'X X X', 'X   X', 'X   X'],
+               E: ['XXXXX', 'X    ', 'XXXX ', 'X    ', 'XXXXX'],
+               R: ['XXXX ', 'X   X', 'XXXX ', 'X  X ', 'X   X'],
+               Y: ['X   X', 'X   X', ' XXX ', '  X  ', '  X  '],
+               C: [' XXX ', 'X    ', 'X    ', 'X    ', ' XXX '],
+               H: ['X   X', 'X   X', 'XXXXX', 'X   X', 'X   X'],
+               I: ['XXXXX', '  X  ', '  X  ', '  X  ', 'XXXXX'],
+               S: [' XXXX', 'X    ', ' XXX ', '    X', 'XXXX '],
+               T: ['XXXXX', '  X  ', '  X  ', '  X  ', '  X  '],
+               A: ['  X  ', ' X X ', 'X   X', 'XXXXX', 'X   X'],
+               ' ': ['     ', '     ', '     ', '     ', '     ']
+            };
+
+            const bannerLines = ['MERRY', 'CHRISTMAS'];
+
+            const letterSize = 5;
+            const letterGap = 1;
+
+            const lineWidth = (line: string) =>
+               line.length * letterSize + (line.length - 1) * letterGap;
+
+            const innerWidth = Math.max(...bannerLines.map(lineWidth));
+
+            const innerHeight = bannerLines.length * letterSize + (bannerLines.length - 1);
+
+            const boxWidth = innerWidth + 4;
+            const boxHeight = innerHeight + 4;
+
+            // Colour stripes sweep sideways as time passes
+            const bannerPhase = Math.floor(lightTick / 3);
+
+            if (width >= boxWidth + 2 && height >= boxHeight + 2) {
+               const startX = Math.floor((width - boxWidth) / 2);
+               const startY = Math.floor((height - boxHeight) / 2);
+
+               for (let i = 1; i < boxWidth - 1; i++) {
+                  screen[startY]![startX + i] = `${bannerBorderColor}─${resetColor}`;
+                  screen[startY + boxHeight - 1]![startX + i] =
+                     `${bannerBorderColor}─${resetColor}`;
+               }
+
+               for (let j = 1; j < boxHeight - 1; j++) {
+                  screen[startY + j]![startX] = `${bannerBorderColor}│${resetColor}`;
+                  screen[startY + j]![startX + boxWidth - 1] = `${bannerBorderColor}│${resetColor}`;
+               }
+
+               screen[startY]![startX] = `${bannerBorderColor}┌${resetColor}`;
+               screen[startY]![startX + boxWidth - 1] = `${bannerBorderColor}┐${resetColor}`;
+               screen[startY + boxHeight - 1]![startX] = `${bannerBorderColor}└${resetColor}`;
+               screen[startY + boxHeight - 1]![startX + boxWidth - 1] =
+                  `${bannerBorderColor}┘${resetColor}`;
+
+               bannerLines.forEach((line, li) => {
+                  const lineOffset = Math.floor((innerWidth - lineWidth(line)) / 2);
+
+                  for (let ci = 0; ci < line.length; ci++) {
+                     const glyph = bannerFont[line[ci]!]!;
+
+                     for (let r = 0; r < letterSize; r++) {
+                        for (let c = 0; c < letterSize; c++) {
+                           if (glyph[r]![c] !== 'X') {
+                              continue;
+                           }
+
+                           const x = startX + 2 + lineOffset + ci * (letterSize + letterGap) + c;
+
+                           const y = startY + 2 + li * (letterSize + 1) + r;
+
+                           const color = lightColors[(x + bannerPhase) % lightColors.length]!;
+
+                           screen[y]![x] = `${color}█${resetColor}`;
+                        }
+                     }
+                  }
+               });
+            } else if (width > smallBoxWidth + 2 && height > 5) {
+               const startX = Math.floor((width - smallBoxWidth) / 2);
+               const startY = Math.floor((height - 3) / 2);
+
+               for (let i = 1; i < smallBoxWidth - 1; i++) {
+                  screen[startY]![startX + i] = `${bannerBorderColor}─${resetColor}`;
+                  screen[startY + 2]![startX + i] = `${bannerBorderColor}─${resetColor}`;
+               }
+
+               screen[startY]![startX] = `${bannerBorderColor}┌${resetColor}`;
+               screen[startY]![startX + smallBoxWidth - 1] = `${bannerBorderColor}┐${resetColor}`;
+               screen[startY + 1]![startX] = `${bannerBorderColor}│${resetColor}`;
+               screen[startY + 1]![startX + smallBoxWidth - 1] =
+                  `${bannerBorderColor}│${resetColor}`;
+               screen[startY + 2]![startX] = `${bannerBorderColor}└${resetColor}`;
+               screen[startY + 2]![startX + smallBoxWidth - 1] =
+                  `${bannerBorderColor}┘${resetColor}`;
+
+               for (let i = 0; i < smallText.length; i++) {
+                  const glowing = Math.sin(lightTick * 0.15 + i * 0.8) > -0.3;
+
+                  if (glowing) {
+                     const color = lightColors[Math.floor(i / 2) % lightColors.length]!;
+
+                     screen[startY + 1]![startX + 2 + i] = `${color}${smallText[i]!}${resetColor}`;
+                  } else {
+                     screen[startY + 1]![startX + 2 + i] =
+                        `${dimColor}${smallText[i]!}${resetColor}`;
                   }
                }
             }
@@ -488,26 +768,6 @@ export default class Start extends Command {
                   screen[1]![x + 2] = glowing ? `${lightColors[colorIndex]}●${resetColor}` : '·';
                }
             }
-         }
-
-         // --------------------------------
-         // WHITEOUT EFFECT
-         // --------------------------------
-
-         if (stormActive && whiteoutFrames <= 0 && Math.random() < 0.004) {
-            whiteoutFrames = Math.floor(Math.random() * 8) + 5;
-         }
-
-         if (stormActive && whiteoutFrames > 0) {
-            for (let y = 0; y < height; y++) {
-               for (let x = 0; x < width; x++) {
-                  if (Math.random() < 0.35) {
-                     screen[y]![x] = '·';
-                  }
-               }
-            }
-
-            whiteoutFrames--;
          }
 
          // --------------------------------
